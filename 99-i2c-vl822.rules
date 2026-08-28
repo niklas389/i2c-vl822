@@ -1,0 +1,11 @@
+# With parent_pci set, these buses appear under the GPU, so ddcutil's own udev
+# rule already grants the logged-on user access and no rule here is needed.
+#
+# Without parent_pci the adapters descend from USB instead, ddcutil's rule does
+# not match, and /dev/i2c-* stays root-only. In that case uncomment this to let
+# members of the "i2c" group use them:
+#
+#   sudo groupadd -f i2c && sudo gpasswd -a "$USER" i2c
+#
+#SUBSYSTEM=="i2c-dev", ATTRS{idVendor}=="2109", ATTRS{idProduct}=="8886", \
+#  GROUP="i2c", MODE="0660"
