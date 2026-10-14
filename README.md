@@ -39,7 +39,7 @@ Confirmed working:
 - Monitor: Dough / Eve Spectrum ES07D03 (×2)
 - Hub: VIA Labs VL822 (USB VID:PID `2109:8886`)
 - Path: ThinkPad USB4 Dock 5000 → DisplayPort MST → 2× ES07D03
-- Host: Arch Linux, kernel 7.1.x, KDE Plasma 6, AMD GPU
+- Host: Arch Linux, kernel 7.2.x, KDE Plasma 6.7, ddcutil 3.0.2, AMD GPU
 
 Likely to work, not verified:
 
@@ -112,14 +112,18 @@ sudo cp /sys/class/drm/card1-DP-10/edid /lib/firmware/i2c-vl822/<usb-port-path>.
 ```
 
 The filename is the USB port path of the monitor's hub, e.g.
-`5-1.2.1.1.5.bin` — visible in `i2cdetect -l` or `dmesg` after the module
-loads once without a matching file.
+`5-1.2.1.1.5.bin` — printed in `dmesg` after the module loads once without
+a matching file.
+
+Keep these files: without an EDID the bus is invisible to ddcutil, and the
+driver instead claims `0x37` for `ddcci`, which locks libddcutil out.
 
 With two monitors of the same model, get this pairing right by testing, not
 by guessing which DRM connector is which:
 
 ```bash
 sudo ddcutil --bus <N> setvcp 10 30   # watch which panel dims
+# <N>: sudo dmesg | grep 'registered VL822'
 ```
 
 Filenames are keyed to the USB port path, so re-derive this mapping any time
@@ -135,7 +139,14 @@ separate places in ddcutil's source (bus enumeration and `i2c_check_bus`),
 so the bus is invisible to `ddcutil detect` and to `ddcutil --bus N`.
 
 The `parent_pci` option re-parents the adapter to your GPU in sysfs, which
-satisfies both checks the way a real display bus would:
+satisfies both checks the way a real display bus would.
+
+**ddcutil ≥ 3.0** adds a third check: a bus under a GPU driver it trusts
+(`amdgpu`, `i915`, `xe`, `radeon`, `nouveau`) that no DRM connector's `ddc`
+link points to is skipped without being opened. That is always true of this
+bus. Buses named exactly `DPMST` are exempt — MST displays have no connector
+of their own either — so with `parent_pci` set the driver names the adapter
+`DPMST` by default. No extra option is needed; `adapter_name` overrides it.
 
 ```bash
 sudo tee /etc/modprobe.d/i2c-vl822.conf <<'EOF'
@@ -165,7 +176,7 @@ PowerDevil map brightness to the right screen.
 | `emulate_edid` | `1` | Serve an EDID from `/lib/firmware/i2c-vl822/<usb-port-path>.bin` at slave `0x50`. |
 | `auto_ddcci` | `1` | Instantiate a `ddcci` client at `0x37` on each adapter. Automatically skipped when an EDID is present, since libddcutil needs `0x37` free and is the better route in that case. |
 | `native_backlight` | `0` | Register a `/sys/class/backlight` device directly via VCP `0x10`, bypassing `ddcutil`/`ddcci` entirely. Fallback path; see [Alternatives](#alternatives-if-ddcutil-doesnt-work-for-you). |
-| `adapter_name` | unset | Override the adapter name. `adapter_name=DPMST` exploits a naming exemption in ddcutil's bus-enumeration filter, but not the second check in `i2c_check_bus` — `parent_pci` is the complete fix; this is a partial, legacy workaround. |
+| `adapter_name` | unset | Override the adapter name. Unset means `DPMST` when `parent_pci` is in effect (required by ddcutil ≥ 3.0, see above), otherwise `VL822 USB I2C bridge at <usb-port-path>`. |
 | `chunk_read` | `1` | Split reads over 32 bytes across the bridge's chunked-read requests (needed for EDID and capabilities reads). |
 | `max_read` | `130` | Ceiling on bytes fetched per read; 130 matches what `ddcci` requests. |
 | `xfer_delay_ms` | `5` | Minimum delay after each I2C message. |
@@ -179,14 +190,16 @@ Runtime-writable ones live under `/sys/module/i2c_vl822/parameters/`.
 ## Verifying it's working
 
 ```bash
-i2cdetect -l | grep -i vl822        # adapters registered?
-dmesg | grep -i vl822               # probe errors, EDID status
+sudo dmesg | grep -i vl822          # adapters registered (i2c-N), EDID status, parent
 ddcutil detect                      # monitors found, with DRM connector?
 ddcutil getvcp 10                   # brightness readable?
 ```
 
 If `ddcutil detect` still misses a bus after both configuration steps above,
-`ddcutil detect --verbose` will state which check it failed.
+check that `readlink -f /sys/bus/i2c/devices/i2c-N/device` ends in your GPU's
+PCI address and that `cat /sys/bus/i2c/devices/i2c-N/name` is `DPMST`.
+`ddcutil detect --verbose` lists only buses it opened, so it says nothing
+about a bus filtered out before that.
 
 ## Alternatives if ddcutil doesn't work for you
 
@@ -247,6 +260,9 @@ practice.
 - Tested on one hardware configuration (see [Hardware scope](#hardware-scope)).
   Different docks, different VL822 firmware revisions, or non-MST direct
   connections are untested, though expected to work at least as well.
+- With `parent_pci` set, the adapter is named `DPMST`, as are real MST
+  buses, so `i2cdetect -l` no longer singles it out; use `dmesg` to find its
+  bus number.
 - `parent_pci` needs to match your specific GPU and is not auto-detected.
   If it's wrong or unset, the module falls back to a USB parent and warns in
   `dmesg` rather than failing — which will look like `ddcutil` silently not

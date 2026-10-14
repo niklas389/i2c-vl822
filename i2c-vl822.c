@@ -127,11 +127,11 @@ MODULE_PARM_DESC(emulate_edid, "answer reads at slave 0x50 from an EDID supplied
 
 static char *adapter_name;
 module_param(adapter_name, charp, 0444);
-MODULE_PARM_DESC(adapter_name, "override the i2c adapter name. ddcutil skips its bus-exclusion test entirely for adapters named exactly \"DPMST\", which is the only way it will consider a bus whose parent is not a display-class device. Set adapter_name=DPMST to make ddcutil and libddcutil see these buses.");
+MODULE_PARM_DESC(adapter_name, "override the i2c adapter name. Defaults to \"DPMST\" when parent_pci is in effect (see there), otherwise \"VL822 USB I2C bridge at <usb-port-path>\".");
 
 static char *parent_pci;
 module_param(parent_pci, charp, 0444);
-MODULE_PARM_DESC(parent_pci, "PCI address of the GPU to use as the adapter's sysfs parent, e.g. \"0000:65:00.0\". ddcutil only considers buses whose parent chain reaches a device of PCI class 0x03xxxx (display) or 0x0axxxx (docking station); a USB parent is rejected. Setting this makes the bus visible to ddcutil and libddcutil without the adapter_name=DPMST workaround.");
+MODULE_PARM_DESC(parent_pci, "PCI address of the GPU to use as the adapter's sysfs parent, e.g. \"0000:65:00.0\". ddcutil only considers buses whose parent chain reaches a device of PCI class 0x03xxxx (display) or 0x0axxxx (docking station); a USB parent is rejected. Since ddcutil 3.0 a bus under a GPU that no DRM connector links to is skipped as well, unless it is named \"DPMST\", so the adapter is named that by default when this is set.");
 
 static bool pins_off_on_exit = true;
 module_param(pins_off_on_exit, bool, 0644);
@@ -697,11 +697,21 @@ static int vl822_probe(struct usb_interface *intf,
 	v->adap.quirks		= &vl822_quirks;
 	v->adap.dev.parent	= vl822_resolve_parent(v);
 	i2c_set_adapdata(&v->adap, v);
-	if (adapter_name && adapter_name[0])
+	if (adapter_name && adapter_name[0]) {
 		strscpy(v->adap.name, adapter_name, sizeof(v->adap.name));
-	else
+	} else if (v->parent_pdev) {
+		/*
+		 * ddcutil >= 3.0 skips any bus under a known DRM driver that no
+		 * DRM connector links to, without opening it. Buses named
+		 * exactly "DPMST" are exempt, as they are from the PCI class
+		 * filter, because MST displays have no connector of their own
+		 * either - which is precisely the situation this bus is in.
+		 */
+		strscpy(v->adap.name, "DPMST", sizeof(v->adap.name));
+	} else {
 		scnprintf(v->adap.name, sizeof(v->adap.name),
 			  "VL822 USB I2C bridge at %s", dev_name(&intf->dev));
+	}
 
 	ret = i2c_add_adapter(&v->adap);
 	if (ret) {
@@ -709,8 +719,8 @@ static int vl822_probe(struct usb_interface *intf,
 		goto err_pins;
 	}
 
-	dev_info(&intf->dev, "registered %s as i2c-%d\n",
-		 v->adap.name, v->adap.nr);
+	dev_info(&intf->dev, "registered VL822 USB I2C bridge as i2c-%d (name \"%s\")\n",
+		 v->adap.nr, v->adap.name);
 
 	if (emulate_edid)
 		vl822_load_edid(v);
@@ -831,5 +841,5 @@ module_usb_driver(vl822_driver);
 MODULE_AUTHOR("i2c-vl822 contributors");
 MODULE_DESCRIPTION("I2C adapter over the VL822 USB hub I2C bridge (Dough/Eve Spectrum)");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.4.2");
+MODULE_VERSION("0.4.3");
 MODULE_SOFTDEP("post: ddcci");
