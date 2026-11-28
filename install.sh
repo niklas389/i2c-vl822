@@ -6,7 +6,7 @@
 set -euo pipefail
 
 NAME=i2c-vl822
-VER=0.4.2
+VER=0.4.3
 SRC=/usr/src/${NAME}-${VER}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -55,4 +55,6 @@ echo "installed. Bound devices:"
 ls -l /sys/bus/usb/drivers/${NAME}/ 2>/dev/null | grep -- '->' || echo "  (none - is the monitor's USB hub connected and set to 'Always on'?)"
 echo
 echo "I2C adapters:"
-i2cdetect -l 2>/dev/null | grep -i vl822 || echo "  (none; check dmesg | tail -20)"
+# with parent_pci set the adapter is named DPMST, so go by the probe message
+dmesg 2>/dev/null | grep -o 'registered VL822 USB I2C bridge as .*' | sort -u \
+    || echo "  (none; check dmesg | tail -20)"
